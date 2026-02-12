@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Computer Control MCP - Core Implementation
 A compact ModelContextProtocol server that provides computer control capabilities
@@ -21,25 +20,53 @@ from typing import Union
 import threading
 
 # --- Auto-install dependencies if needed ---
-import pyautogui
+# Delay all GUI-dependent imports to avoid DISPLAY requirement on headless servers
+# These are imported when needed in tool functions
 from mcp.server.fastmcp import FastMCP, Image
 import mss
 from PIL import Image as PILImage
 
-try:
-    import pywinctl as gw
-except (NotImplementedError, ImportError):
-    import pygetwindow as gw
+# Window control libraries - delayed import
+gw = None
+
+def _init_window_control():
+    """Initialize window control library when needed."""
+    global gw
+    if gw is None:
+        try:
+            import pywinctl
+            gw = pywinctl
+        except (NotImplementedError, ImportError):
+            import pygetwindow
+            gw = pygetwindow
+    return gw
+
 from fuzzywuzzy import fuzz, process
 
-import cv2
-from rapidocr import RapidOCR
+# OCR engine - delayed import
+engine = None
+
+def _init_ocr():
+    """Initialize OCR engine when needed."""
+    global engine
+    if engine is None:
+        from rapidocr import RapidOCR
+        engine = RapidOCR()
+    return engine
+
+# cv2 - delayed import
+cv2 = None
+
+def _init_cv2():
+    """Initialize cv2 when needed."""
+    global cv2
+    if cv2 is None:
+        import cv2
+    return cv2
 
 from pydantic import BaseModel
 
 BaseModel.model_config = {"arbitrary_types_allowed": True}
-
-engine = RapidOCR()
 
 
 DEBUG = True  # Set to False in production
@@ -63,7 +90,7 @@ IS_DEVELOPMENT = os.getenv("ENV") == "development"
 
 def log(message: str) -> None:
     """Log to stderr in dev, to stdout or file in production.
-    
+
     Handles Unicode encoding errors gracefully to prevent crashes
     when printing special characters on Windows terminals.
     """
@@ -125,14 +152,14 @@ def get_downloads_dir() -> Path:
 
 def _should_use_wgc_by_default(window_title: str) -> bool:
     """Check if WGC should be used for a window based on environment variable patterns.
-    
+
     Checks the COMPUTER_CONTROL_MCP_WGC_PATTERNS environment variable, which should
     contain comma-separated patterns. If any pattern matches the window title,
     WGC will be used by default.
-    
+
     Args:
         window_title: Title of the window to check
-        
+
     Returns:
         True if WGC should be used by default for this window, False otherwise
     """
@@ -140,19 +167,19 @@ def _should_use_wgc_by_default(window_title: str) -> bool:
     patterns_str = os.getenv("COMPUTER_CONTROL_MCP_WGC_PATTERNS")
     if not patterns_str:
         return False
-    
+
     # Split patterns by comma and trim whitespace
     patterns = [pattern.strip().lower() for pattern in patterns_str.split(",") if pattern.strip()]
-    
+
     # Convert window title to lowercase for case-insensitive matching
     title_lower = window_title.lower()
-    
+
     # Check if any pattern matches
     for pattern in patterns:
         if pattern in title_lower:
             log(f"Window '{window_title}' matches WGC pattern: {pattern}")
             return True
-    
+
     return False
 
 
@@ -188,17 +215,17 @@ def _mss_screenshot(region=None):
 
 def _wgc_screenshot(window_title: str) -> Optional[Tuple[bytes, int, int]]:
     """Capture a window using Windows Graphics Capture API.
-    
+
     Args:
         window_title: Title of the window to capture
-        
+
     Returns:
         Tuple of (image_bytes, width, height) or None if failed
     """
     if not WGC_AVAILABLE:
         log("Windows Graphics Capture API not available")
         return None
-        
+
     captured_frame = {"data": None, "width": 0, "height": 0, "error": None}
     capture_event = threading.Event()
 
@@ -364,6 +391,7 @@ def _find_matching_window(
 def click_screen(x: int, y: int) -> str:
     """Click at the specified screen coordinates."""
     try:
+        import pyautogui
         pyautogui.click(x=x, y=y)
         return f"Successfully clicked at coordinates ({x}, {y})"
     except Exception as e:
@@ -374,6 +402,7 @@ def click_screen(x: int, y: int) -> str:
 def get_screen_size() -> Dict[str, Any]:
     """Get the current screen resolution."""
     try:
+        import pyautogui
         width, height = pyautogui.size()
         return {
             "width": width,
@@ -388,6 +417,7 @@ def get_screen_size() -> Dict[str, Any]:
 def type_text(text: str) -> str:
     """Type the specified text at the current cursor position."""
     try:
+        import pyautogui
         pyautogui.typewrite(text)
         return f"Successfully typed text: {text}"
     except Exception as e:
@@ -418,6 +448,8 @@ def take_screenshot(
         Returns a single screenshot as MCP Image object. "content type image not supported" means preview isnt supported but Image object is there and returned successfully.
     """
     try:
+        import pyautogui
+        _init_window_control()
         all_windows = gw.getAllWindows()
 
         # Convert to list of dictionaries for _find_matching_window
@@ -472,7 +504,7 @@ def take_screenshot(
                 # 1. If explicitly requested via use_wgc parameter
                 # 2. If the window matches patterns defined in environment variable
                 should_use_wgc = use_wgc or _should_use_wgc_by_default(window.title)
-                
+
                 # Try WGC capture first if requested or if it's likely a GPU-accelerated window
                 if should_use_wgc and WGC_AVAILABLE:
                     log("Attempting WGC capture")
@@ -572,10 +604,10 @@ def is_low_spec_pc() -> bool:
 
 def _safe_format_ocr_results(results: List[Tuple]) -> str:
     """Safely format OCR results for logging, handling Unicode characters.
-    
+
     Args:
         results: List of OCR results tuples ([boxes], text, confidence)
-        
+
     Returns:
         Safely formatted string representation of the results
     """
@@ -595,9 +627,9 @@ def _safe_format_ocr_results(results: List[Tuple]) -> str:
             except (UnicodeEncodeError, UnicodeDecodeError):
                 # Replace problematic characters
                 safe_text = text.encode('utf-8', errors='replace').decode('utf-8')
-            
+
             safe_items.append((boxes, safe_text, confidence))
-        
+
         return str(safe_items)
     except Exception:
         # Ultimate fallback
@@ -626,6 +658,10 @@ def take_screenshot_with_ocr(
         Returns a list of UI elements as List[Tuple[List[List[int]], str, float]] where each tuple is [[4 corners of box], text, confidence], "content type image not supported" means preview isnt supported but Image object is there.
     """
     try:
+        import pyautogui
+        _init_window_control()
+        _init_ocr()
+        _init_cv2()
         all_windows = gw.getAllWindows()
 
         # Convert to list of dictionaries for _find_matching_window
@@ -707,11 +743,11 @@ def take_screenshot_with_ocr(
         # Lower down resolution before processing
         width = int(img.shape[1] * scale_percent_for_ocr / 100)
         height = int(img.shape[0] * scale_percent_for_ocr / 100)
-        
+
         # Ensure dimensions are at least 1 pixel
         width = max(1, width)
         height = max(1, height)
-        
+
         dim = (width, height)
         log(f"Resizing image from {img.shape[1]}x{img.shape[0]} to {width}x{height} (scale: {scale_percent_for_ocr}%)")
         resized_img = cv2.resize(img, dim, interpolation=cv2.INTER_AREA)
@@ -753,6 +789,7 @@ def take_screenshot_with_ocr(
 def move_mouse(x: int, y: int) -> str:
     """Move the mouse to the specified screen coordinates."""
     try:
+        import pyautogui
         pyautogui.moveTo(x=x, y=y)
         return f"Successfully moved mouse to coordinates ({x}, {y})"
     except Exception as e:
@@ -763,6 +800,7 @@ def move_mouse(x: int, y: int) -> str:
 def mouse_down(button: str = "left") -> str:
     """Hold down a mouse button ('left', 'right', 'middle')."""
     try:
+        import pyautogui
         pyautogui.mouseDown(button=button)
         return f"Held down {button} mouse button"
     except Exception as e:
@@ -773,6 +811,7 @@ def mouse_down(button: str = "left") -> str:
 def mouse_up(button: str = "left") -> str:
     """Release a mouse button ('left', 'right', 'middle')."""
     try:
+        import pyautogui
         pyautogui.mouseUp(button=button)
         return f"Released {button} mouse button"
     except Exception as e:
@@ -797,6 +836,7 @@ async def drag_mouse(
         Success or error message
     """
     try:
+        import pyautogui
         # First move to the starting position
         pyautogui.moveTo(x=from_x, y=from_y)
         # Then drag to the destination
@@ -808,7 +848,6 @@ async def drag_mouse(
         return f"Error dragging from ({from_x}, {from_y}) to ({to_x}, {to_y}): {str(e)}"
 
 
-import pyautogui
 from typing import Union, List
 
 
@@ -816,6 +855,7 @@ from typing import Union, List
 def key_down(key: str) -> str:
     """Hold down a specific keyboard key until released."""
     try:
+        import pyautogui
         pyautogui.keyDown(key)
         return f"Held down key: {key}"
     except Exception as e:
@@ -826,6 +866,7 @@ def key_down(key: str) -> str:
 def key_up(key: str) -> str:
     """Release a specific keyboard key."""
     try:
+        import pyautogui
         pyautogui.keyUp(key)
         return f"Released key: {key}"
     except Exception as e:
@@ -835,97 +876,63 @@ def key_up(key: str) -> str:
 @mcp.tool()
 def press_keys(keys: Union[str, List[Union[str, List[str]]]]) -> str:
     """
-    Press keyboard keys.
+    Press keyboard keys (supports single keys, sequences, and combinations).
 
     Args:
-        keys:
-            - Single key as string (e.g., "enter")
-            - Sequence of keys as list (e.g., ["a", "b", "c"])
-            - Key combinations as nested list (e.g., [["ctrl", "c"], ["alt", "tab"]])
+        keys: Either a single key string, a list of keys, or a list of key combinations
+              Examples: "a", ["a", "b", "c"], [["ctrl", "c"], ["ctrl", "v"]]
 
-    Examples:
-        press_keys("enter")
-        press_keys(["a", "b", "c"])
-        press_keys([["ctrl", "c"], ["alt", "tab"]])
+    Returns:
+        Success or error message
     """
     try:
+        import pyautogui
         if isinstance(keys, str):
             # Single key
             pyautogui.press(keys)
-            return f"Pressed single key: {keys}"
-
+            return f"Successfully pressed key: {keys}"
         elif isinstance(keys, list):
+            # List of keys or key combinations
             for item in keys:
                 if isinstance(item, str):
-                    # Sequential key press
+                    # Single key in sequence
                     pyautogui.press(item)
                 elif isinstance(item, list):
-                    # Key combination (e.g., ctrl+c)
+                    # Key combination (hotkey)
                     pyautogui.hotkey(*item)
                 else:
-                    return f"Invalid key format: {item}"
-            return f"Successfully pressed keys sequence: {keys}"
-
+                    return f"Error: Invalid key format in list: {item}"
+            return f"Successfully pressed key sequence/combination"
         else:
-            return "Invalid input: must be str or list"
-
+            return f"Error: Invalid keys format: {type(keys)}"
     except Exception as e:
-        return f"Error pressing keys {keys}: {str(e)}"
+        return f"Error pressing keys: {str(e)}"
 
 
 @mcp.tool()
-def list_windows() -> List[Dict[str, Any]]:
-    """List all open windows on the system."""
+def list_windows() -> str:
+    """List all open windows with their titles and dimensions."""
     try:
-        windows = gw.getAllWindows()
-        result = []
-        for window in windows:
+        import json
+        _init_window_control()
+        all_windows = gw.getAllWindows()
+
+        windows_info = []
+        for window in all_windows:
             if window.title:  # Only include windows with titles
-                result.append(
+                windows_info.append(
                     {
                         "title": window.title,
-                        "left": window.left,
-                        "top": window.top,
                         "width": window.width,
                         "height": window.height,
-                        "is_active": window.isActive,
-                        "is_visible": window.visible,
-                        "is_minimized": window.isMinimized,
-                        "is_maximized": window.isMaximized,
-                        # "screenshot": pyautogui.screenshot(
-                        #     region=(
-                        #         window.left,
-                        #         window.top,
-                        #         window.width,
-                        #         window.height,
-                        #     )
-                        # ),
+                        "left": window.left,
+                        "top": window.top,
                     }
                 )
-        return result
-    except Exception as e:
-        log(f"Error listing windows: {str(e)}")
-        return [{"error": str(e)}]
 
-
-@mcp.tool()
-def wait_milliseconds(milliseconds: int) -> str:
-    """
-    Wait for a specified number of milliseconds.
-    
-    Args:
-        milliseconds: Number of milliseconds to wait
-        
-    Returns:
-        Success message after waiting
-    """
-    try:
-        import time
-        seconds = milliseconds / 1000.0
-        time.sleep(seconds)
-        return f"Successfully waited for {milliseconds} milliseconds"
+        return json.dumps(windows_info, indent=2)
     except Exception as e:
-        return f"Error waiting for {milliseconds} milliseconds: {str(e)}"
+        return f"Error listing windows: {str(e)}"
 
 
 @mcp.tool()
@@ -933,7 +940,7 @@ def activate_window(
     title_pattern: str, use_regex: bool = False, threshold: int = 60
 ) -> str:
     """
-    Activate a window (bring it to the foreground) by matching its title.
+    Bring the specified window to the foreground.
 
     Args:
         title_pattern: Pattern to match window title
@@ -944,7 +951,8 @@ def activate_window(
         Success or error message
     """
     try:
-        # Get all windows
+        import pyautogui
+        _init_window_control()
         all_windows = gw.getAllWindows()
 
         # Convert to list of dictionaries for _find_matching_window
@@ -958,50 +966,48 @@ def activate_window(
                     }
                 )
 
-        # Find matching window using our improved function
-        matched_window_dict = _find_matching_window(
-            windows, title_pattern, use_regex, threshold
-        )
+        window = _find_matching_window(windows, title_pattern, use_regex, threshold)
 
-        if not matched_window_dict:
-            log(f"No window found matching pattern: {title_pattern}")
-            return f"Error: No window found matching pattern: {title_pattern}"
+        if window:
+            window_obj = window["window_obj"]
+            window_obj.activate()
+            pyautogui.sleep(0.2)  # Wait for window to come to foreground
+            return f"Successfully activated window: {window['title']}"
+        else:
+            return f"No matching window found for pattern: {title_pattern}"
 
-        # Get the actual window object
-        matched_window = matched_window_dict["window_obj"]
-
-        # Activate the window
-        matched_window.activate()
-
-        return f"Successfully activated window: '{matched_window.title}'"
     except Exception as e:
-        log(f"Error activating window: {str(e)}")
         return f"Error activating window: {str(e)}"
 
 
+@mcp.tool()
+def wait_milliseconds(milliseconds: int) -> str:
+    """
+    Wait for a specified number of milliseconds.
+
+    Args:
+        milliseconds: Number of milliseconds to wait
+
+    Returns:
+        Success message
+    """
+    try:
+        import pyautogui
+        pyautogui.sleep(milliseconds / 1000)
+        return f"Successfully waited for {milliseconds} milliseconds"
+    except Exception as e:
+        return f"Error waiting: {str(e)}"
+
+
 def main():
-    """Main entry point for the MCP server."""
+    """Main entry point for running the MCP server."""
+    import pyautogui
+
+    # Configure pyautogui
     pyautogui.FAILSAFE = True
 
-    if WGC_AVAILABLE:
-        log("Windows Graphics Capture API is available for enhanced window capture")
-        # Check if any WGC patterns are configured
-        wgc_patterns = os.getenv("COMPUTER_CONTROL_MCP_WGC_PATTERNS")
-        if wgc_patterns:
-            patterns = [p.strip() for p in wgc_patterns.split(",") if p.strip()]
-            log(f"WGC patterns configured: {patterns}")
-    else:
-        log("Windows Graphics Capture API not available. Using standard capture methods.")
-
-    try:
-        # Run the server
-        log("Computer Control MCP Server Started...")
-        mcp.run()
-
-    except KeyboardInterrupt:
-        log("Server shutting down...")
-    except Exception as e:
-        log(f"Error: {str(e)}")
+    # Run the server
+    mcp.run()
 
 
 if __name__ == "__main__":

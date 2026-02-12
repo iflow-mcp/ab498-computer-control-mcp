@@ -6,7 +6,7 @@ This module provides a command-line interface for interacting with the Computer 
 
 import argparse
 import sys
-from computer_control_mcp.core import mcp, main as run_server
+from computer_control_mcp.core import mcp
 
 def parse_args():
     """Parse command-line arguments."""
@@ -48,7 +48,7 @@ def main():
     args = parse_args()
 
     if args.command == "server":
-        run_server()
+        mcp.run()
 
     elif args.command == "click":
         # Call the tool using the call_tool method
@@ -122,7 +122,7 @@ def main():
     else:
         # When no command is specified, run the server by default
         print("MCP server started!")
-        run_server()
+        mcp.run()
 
 if __name__ == "__main__":
     main()

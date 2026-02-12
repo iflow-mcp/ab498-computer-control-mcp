@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "computer-control-mcp"
+name = "iflow-mcp_ab498-computer-control-mcp"
 version = "0.3.10"
 description = "MCP server that provides computer control capabilities, like mouse, keyboard, OCR, etc. using PyAutoGUI, RapidOCR, ONNXRuntime. Similar to 'computer-use' by Anthropic. With Zero External Dependencies."
 readme = "README.md"
@@ -44,9 +44,13 @@ Documentation = "https://github.com/AB498/computer-control-mcp#readme"
 computer-control-mcp = "computer_control_mcp.cli:main"
 computer-control-mcp-server = "computer_control_mcp.server:main"
 
-[tool.hatch.build]
-sources = ["src"]
-packages = ["src/computer_control_mcp"]
-
 [tool.hatch.build.targets.wheel]
 packages = ["src/computer_control_mcp"]
+sources = {src = "src"}
+
+[tool.hatch.build]
+include = [
+  "src/computer_control_mcp/**/*.py",
+  "src/computer_control_mcp/**/*.ttf",
+  "src/computer_control_mcp/**/*.png",
+]
